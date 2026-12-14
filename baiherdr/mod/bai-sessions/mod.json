@@ -1,0 +1,13 @@
+{
+  "place": "none",
+  "title": "Backend.AI sessions",
+  "overlay": { "kind": "dialog", "width": 620 },
+  "palette": [
+    {
+      "title": "Backend.AI sessions",
+      "command": "mod.open",
+      "args": { "name": "bai-sessions" },
+      "words": "backend.ai bai compute session container ssh connect"
+    }
+  ]
+}
