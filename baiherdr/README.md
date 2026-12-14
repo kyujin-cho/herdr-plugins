@@ -159,10 +159,16 @@ Herdr ── hc ── ssh -F ~/.local/state/bai-herdr/ssh_config bai-<session>
   in `~/.local/state/bai-herdr/known_hosts` (`StrictHostKeyChecking accept-new`). Your
   `~/.ssh/config` and `~/.ssh/known_hosts` are untouched.
 - **Herdr registration:** `attach` runs
-  `hc machine add --via 'ssh -F <ssh_config> <machine>' --name <machine> --install --json`,
+  `hc machine add --via 'ssh -F <ssh_config> <machine>' --name <machine> --session bai-<id12> --install --json`,
   intentionally **without `--temp`** because Herdr hides temporary machines from its window.
   `--install` places a Linux `herdr-core` build into `/home/work/.local/bin` for the container's
-  architecture; it disappears when the session ends.
+  architecture; it disappears when the session ends, unless `~/.local` is an automount vfolder.
+- **One hc core per session:** `--session bai-<first 12 hex digits of the session UUID>` gives each
+  session's core its own state directory, `~/.local/state/herdr-core/bai-<id12>/` (identity,
+  sockets, terminals). Backend.AI can mount `~/.local` as an automount vfolder shared by all your
+  sessions; under hc's default session every container would find the first one's core, and
+  `hc machine add` refuses the second as "a copy". On a shared `~/.local` these directories outlive
+  their sessions; remove them by hand when you want the space back.
 - **Keepalive:** `bai-herdr tunnel` sends WebSocket pings every 25 s (20 s timeout) and OpenSSH
   uses `ServerAliveInterval 30` / `ServerAliveCountMax 4`.
 
@@ -183,7 +189,7 @@ are printed both to stderr and as `{"error": "..."}` on stdout.
 | `bai-herdr attach [--profile P] [--identity KEY] [--json] <session>` | Attach a running session (matched by full UUID, unique 8+ char UUID prefix, or name) as Herdr machine `bai-<name>` (without `--temp`); idempotent; prints the machine name |
 | `bai-herdr detach [--json] <machine\|session>` | Run `hc machine rm`, delete the downloaded key (leaves `--identity` keys intact), remove the pinned host key, and update state |
 | `bai-herdr gc [--json]` | Query each attached session via `/admin/gql` (`compute_session`); detach only ended sessions (`TERMINATING`, `TERMINATED`, `ERROR`, `CANCELLED`, or gone); keep active/restarting sessions and any whose manager does not answer |
-| `bai-herdr ssh <session\|machine> [-- cmd...]` | Run `ssh -F ~/.local/state/bai-herdr/ssh_config <machine>` for an attached session (use the same `-F` flag with `scp` or `rsync`) |
+| `bai-herdr ssh <session\|machine> [-- cmd...]` | Run `ssh -F ~/.local/state/bai-herdr/ssh_config <machine>` for an attached session; with no `cmd` it runs `ssh -t … /opt/kernel/tmux attach` to join the kernel's tmux session (use the same `-F` flag with `scp` or `rsync`) |
 | `bai-herdr tunnel --profile P [--app sshd] <session-id>` | Internal `ProxyCommand`: pipes stdio to keypair HMAC-signed WS `/stream/session/<id>/tcpproxy?app=<app>` |
 | `bai-herdr version` (`--version`) / `help` (`-h`, `--help`) | Print version or usage |
 

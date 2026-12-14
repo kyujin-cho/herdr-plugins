@@ -42,7 +42,7 @@ Sessions:
                                             register the session as a Herdr machine
   bai-herdr detach [--json] <machine|session>
   bai-herdr gc [--json]                     detach sessions that are no longer running
-  bai-herdr ssh <session|machine> [-- cmd]  plain ssh through the same config
+  bai-herdr ssh <session|machine> [-- cmd]  ssh through the same config (no cmd: /opt/kernel/tmux attach)
 
 Internal:
   bai-herdr tunnel --profile P <session-id> ssh ProxyCommand (stdio <-> tcpproxy?app=sshd)
@@ -550,7 +550,8 @@ func cmdAttach(args []string) error {
 			return nil, err
 		}
 		// Not --temp: Herdr leaves temporary machines out of its window.
-		if _, err := hcRun("machine", "add", "--via", s.ViaCommand(name), "--name", name, "--install", "--json"); err != nil {
+		if _, err := hcRun("machine", "add", "--via", s.ViaCommand(name), "--name", name,
+			"--session", coreSession(sess.ID), "--install", "--json"); err != nil {
 			forget(s, s.Machines[name])
 			_ = s.Save(exePath())
 			return nil, err
@@ -565,6 +566,19 @@ func cmdAttach(args []string) error {
 	}
 	fmt.Println(res.Machine)
 	return nil
+}
+
+// coreSession names the hc session a Backend.AI session's core runs as. hc keeps a core's
+// identity, sockets and terminals in ~/.local/state/herdr-core/<session>/, and Backend.AI mounts
+// ~/.local as a vfolder shared by every session of the user; under hc's default session, a second
+// container would find the first one's core and hc refuses it as a copy. The name stays short
+// because hc puts unix sockets in that directory (sun_path holds 108 bytes).
+func coreSession(sessionID string) string {
+	id := strings.ReplaceAll(sessionID, "-", "")
+	if len(id) > 12 {
+		id = id[:12]
+	}
+	return "bai-" + id
 }
 
 // forget drops a machine's entry, its downloaded key and its pinned host key.
@@ -735,8 +749,21 @@ func cmdSSH(args []string) error {
 	if err != nil {
 		return err
 	}
-	argv := append([]string{"ssh", "-F", cfg}, append([]string{a.Machine}, extra...)...)
-	return syscall.Exec(sshPath, argv, os.Environ())
+	return syscall.Exec(sshPath, sshArgv(cfg, a.Machine, extra), os.Environ())
+}
+
+// kernelTmuxAttach is what an interactive `bai-herdr ssh` runs: the kernel's bundled tmux,
+// attached to the session's existing tmux server, so a new connection lands in the same terminal.
+const kernelTmuxAttach = "/opt/kernel/tmux attach"
+
+// sshArgv builds the ssh command line. With no remote command it forces a tty (-t) and attaches
+// to the kernel's tmux; an explicit command runs as given. Only this interactive path changes:
+// ssh_config stays free of RemoteCommand, because hc, scp and rsync run their own commands with it.
+func sshArgv(cfg, machine string, extra []string) []string {
+	if len(extra) == 0 {
+		return []string{"ssh", "-F", cfg, "-t", machine, kernelTmuxAttach}
+	}
+	return append([]string{"ssh", "-F", cfg, machine}, extra...)
 }
 
 // ---- tunnel ----

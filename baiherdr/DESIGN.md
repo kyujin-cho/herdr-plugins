@@ -73,9 +73,9 @@ manager's HMAC signing in Go (copy it; it's an internal package).
 | `bai-herdr ls [--json]` | Running sessions owned by this access key: legacy GQL `compute_session_list(status:"RUNNING")` → `id name image type cluster_size service_ports created_at`, filtered by `access_key` (admins otherwise see the whole domain). Marks sessions without an `sshd` service port as not connectable. |
 | `bai-herdr tunnel <uuid>` | `ProxyCommand`. Signed WS upgrade to `/stream/session/<uuid>/tcpproxy?app=sshd`; copies stdin → binary frames, binary frames → stdout; answers pings; exits on either side closing. Errors to stderr only (stdout belongs to ssh). |
 | `bai-herdr key <uuid>` | `POST /session/<uuid>/download_single?file=/home/work/id_container` → strip bytes before the first `-----` → `~/.cache/bai-herdr/keys/<uuid>` (0600). Empty file = user registered only a public key → fall back to the profile's own private key. |
-| `bai-herdr attach <session>` | key → write ssh config → `hc machine add --via 'ssh -F <cfg>' --name bai-<name> --temp --install` → print the machine name. Idempotent. |
+| `bai-herdr attach <session>` | key → write ssh config → `hc machine add --via 'ssh -F <cfg>' --name bai-<name> --session bai-<id12> --install` → print the machine name. Idempotent. `--session` keeps each container's core in its own `~/.local/state/herdr-core/<session>/`, because `~/.local` can be a vfolder shared by all of the user's sessions. |
 | `bai-herdr detach <session>` / `gc` | `hc machine rm` for the session; `gc` removes machines, keys and config entries for sessions no longer RUNNING. |
-| `bai-herdr ssh <session> [-- cmd]` | Plain ssh through the same config (debugging, scp/rsync). |
+| `bai-herdr ssh <session> [-- cmd]` | Ssh through the same config (debugging, scp/rsync). With no `cmd`, `ssh -t <machine> /opt/kernel/tmux attach`, so each new connection joins the kernel's tmux session; `ssh_config` itself carries no `RemoteCommand`, since `hc` runs its own commands through it. |
 
 Generated `~/.cache/bai-herdr/ssh_config` (our own file, passed with `-F`; the user's
 `~/.ssh/config` is not touched):

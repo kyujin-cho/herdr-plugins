@@ -38,3 +38,24 @@ func TestParseFlagsAnywhere(t *testing.T) {
 }
 
 func newTestFlags() *flag.FlagSet { return flag.NewFlagSet("t", flag.ContinueOnError) }
+
+func TestSSHArgv(t *testing.T) {
+	got := strings.Join(sshArgv("/s/ssh_config", "bai-x", nil), " ")
+	if want := "ssh -F /s/ssh_config -t bai-x /opt/kernel/tmux attach"; got != want {
+		t.Fatalf("interactive: got %q, want %q", got, want)
+	}
+	got = strings.Join(sshArgv("/s/ssh_config", "bai-x", []string{"uname", "-a"}), " ")
+	if want := "ssh -F /s/ssh_config bai-x uname -a"; got != want {
+		t.Fatalf("with command: got %q, want %q", got, want)
+	}
+}
+
+func TestCoreSession(t *testing.T) {
+	a := coreSession("2f1c3d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f")
+	if a != "bai-2f1c3d4e5a6b" {
+		t.Fatalf("got %q", a)
+	}
+	if coreSession("2f1c3d4e-0000-4c7d-8e9f-0a1b2c3d4e5f") == a {
+		t.Fatal("different sessions share a core session")
+	}
+}
