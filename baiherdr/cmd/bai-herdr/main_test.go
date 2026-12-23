@@ -4,6 +4,8 @@ import (
 	"flag"
 	"strings"
 	"testing"
+
+	"baiherdr/internal/state"
 )
 
 func TestExtractKey(t *testing.T) {
@@ -57,5 +59,23 @@ func TestCoreSession(t *testing.T) {
 	}
 	if coreSession("2f1c3d4e-0000-4c7d-8e9f-0a1b2c3d4e5f") == a {
 		t.Fatal("different sessions share a core session")
+	}
+}
+
+func TestAttachedRows(t *testing.T) {
+	rows := attachedRows([]*state.Attached{
+		{Machine: "bai-a", SessionID: "1"}, {Machine: "bai-b", SessionID: "2"}, {Machine: "bai-c", SessionID: "3"},
+	}, map[string]hcMachine{
+		"bai-a": {Name: "bai-a", State: "connected"},
+		"bai-b": {Name: "bai-b", State: "unreachable", Target: "ssh -F cfg bai-b", Why: "cannot reach ssh -F cfg bai-b: session gone"},
+		"other": {Name: "other", State: "unreachable"},
+	})
+	if len(rows) != 3 {
+		t.Fatalf("rows: %+v", rows)
+	}
+	for i, want := range [][2]string{{"connected", ""}, {"unreachable", "session gone"}, {"removed", ""}} {
+		if rows[i].State != want[0] || rows[i].Why != want[1] {
+			t.Errorf("row %d = %+v, want %v", i, rows[i], want)
+		}
 	}
 }
