@@ -7,7 +7,7 @@
       "title": "Backend.AI sessions",
       "command": "mod.open",
       "args": { "name": "bai-sessions" },
-      "words": "backend.ai bai compute session container ssh connect"
+      "words": "backend.ai bai compute session container ssh connect force close unresponsive workspace space machine remove"
     }
   ]
 }

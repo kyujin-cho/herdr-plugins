@@ -103,6 +103,11 @@ per session (name, image, age, connectable or why not), **Open** → `exec bai-h
 `space.new {machine: "bai-<name>"}`. A "Clean up" action runs `bai-herdr gc`. Opened from the
 palette; optional sidebar entry later. Errors from the CLI show as a toast with its stderr.
 
+Attached machines hc is not connected to are listed first, with **Force close** (`bai-herdr detach`):
+`space.close` goes through the machine's own core, so it cannot work once the session is gone. That
+list comes from `bai-herdr attached`, which asks no manager, and `gc` does not hold the state lock
+while it waits for one, so a dead manager delays neither.
+
 ## Decisions to confirm (Kyujin)
 
 1. **Idle timeout.** Every open tcpproxy connection is tracked as an active connection, so a

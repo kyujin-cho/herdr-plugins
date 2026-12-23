@@ -33,7 +33,7 @@ Following Herdr's rule for third-party mods (`~/.config/herdr-app/AGENTS.md`, *L
 other people made*), the agent should inspect the files and tell you:
 
 - **Programs it runs:**
-  - The `bai-sessions` mod runs `~/.local/bin/bai-herdr` (`gc --json`, `ls --json`,
+  - The `bai-sessions` mod runs `~/.local/bin/bai-herdr` (`attached --json`, `gc --json`, `ls --json`,
     `attach --profile <p> <id> --json`, `detach <machine> --json`).
   - `bai-herdr` runs `hc` (`machine ls`, `machine add --via ... --install`, `machine rm`),
     `/usr/bin/security` on macOS (to store, read, and delete profile secret keys in the Keychain),
@@ -130,7 +130,8 @@ plain-`http` endpoint other than loopback (`localhost`, `127.0.0.1`, `::1`) requ
 
 Open the command palette and choose **Backend.AI sessions** (no layout edit or keybinding needed).
 
-- **On open:** the dialog runs `bai-herdr gc --json` first to detach sessions that have ended
+- **On open:** the dialog runs `bai-herdr attached --json` to find machines that do not answer, then
+  `bai-herdr gc --json` to detach sessions that have ended
   (`TERMINATING`, `TERMINATED`, `ERROR`, `CANCELLED`, or gone) while keeping sessions whose manager
   does not answer, then runs `bai-herdr ls --json`.
 - **Open** (or clicking a connectable row): on first open, runs `bai-herdr attach` (downloads the
@@ -138,6 +139,12 @@ Open the command palette and choose **Backend.AI sessions** (no layout edit or k
   waits for the machine to appear in Herdr, and opens a new space named after the session (or
   selects its existing space on later opens).
 - **Detach:** shown on attached sessions; runs `bai-herdr detach` and refreshes.
+- **Force close:** shown under **Not responding** for attached machines Herdr is not connected to.
+  Use it when closing a space fails with "space.close failed … cannot reach": Herdr can only close a
+  space through its machine. Force close runs `bai-herdr detach`, which removes the machine and all
+  its spaces from Herdr without contacting the session or its manager. A session that is still
+  running keeps running, and **Open** attaches it again. Typing "force close" in the palette finds
+  this dialog.
 - **Clean up ended:** runs `bai-herdr gc --json`, reports removed or skipped machines, and
   refreshes.
 - **Refresh / Esc:** reloads the session list / closes the dialog.
@@ -187,7 +194,8 @@ are printed both to stderr and as `{"error": "..."}` on stdout.
 | `bai-herdr profile rm <name>` (alias `remove`) | Delete a profile and its secret key (refuses while an attached machine still uses it) |
 | `bai-herdr ls [--profile P] [--json]` (alias `list`) | List `RUNNING` sessions owned by each profile's access key (or only `P`) via legacy GraphQL `/admin/gql`, with attached machine names and `sshd` availability |
 | `bai-herdr attach [--profile P] [--identity KEY] [--json] <session>` | Attach a running session (matched by full UUID, unique 8+ char UUID prefix, or name) as Herdr machine `bai-<name>` (without `--temp`); idempotent; prints the machine name |
-| `bai-herdr detach [--json] <machine\|session>` | Run `hc machine rm`, delete the downloaded key (leaves `--identity` keys intact), remove the pinned host key, and update state |
+| `bai-herdr attached [--json]` | List attached machines with hc's state for each (`connected`, `connecting`, `unreachable`, or `removed`) and why; asks only the local hc |
+| `bai-herdr detach [--json] <machine\|session>` | Works on machines that do not answer. Run `hc machine rm`, delete the downloaded key (leaves `--identity` keys intact), remove the pinned host key, and update state |
 | `bai-herdr gc [--json]` | Query each attached session via `/admin/gql` (`compute_session`); detach only ended sessions (`TERMINATING`, `TERMINATED`, `ERROR`, `CANCELLED`, or gone); keep active/restarting sessions and any whose manager does not answer |
 | `bai-herdr ssh <session\|machine> [-- cmd...]` | Run `ssh -F ~/.local/state/bai-herdr/ssh_config <machine>` for an attached session; with no `cmd` it runs `ssh -t … /opt/kernel/tmux attach` to join the kernel's tmux session (use the same `-F` flag with `scp` or `rsync`) |
 | `bai-herdr tunnel --profile P [--app sshd] <session-id>` | Internal `ProxyCommand`: pipes stdio to keypair HMAC-signed WS `/stream/session/<id>/tcpproxy?app=<app>` |

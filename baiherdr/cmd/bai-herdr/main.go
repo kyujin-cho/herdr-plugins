@@ -40,7 +40,10 @@ Sessions:
   bai-herdr ls [--profile P] [--json]       running sessions (every profile unless --profile)
   bai-herdr attach [--profile P] [--identity KEY] [--json] <session>
                                             register the session as a Herdr machine
+  bai-herdr attached [--json]               attached machines and whether each one answers (no manager call)
   bai-herdr detach [--json] <machine|session>
+                                            remove the machine and its spaces from Herdr, even when it
+                                            does not answer (nothing is asked of the session)
   bai-herdr gc [--json]                     detach sessions that are no longer running
   bai-herdr ssh <session|machine> [-- cmd]  ssh through the same config (no cmd: /opt/kernel/tmux attach)
 
@@ -62,6 +65,8 @@ func main() {
 		err = cmdLs(args)
 	case "attach":
 		err = cmdAttach(args)
+	case "attached":
+		err = cmdAttached(args)
 	case "detach":
 		err = cmdDetach(args)
 	case "gc":
@@ -404,6 +409,7 @@ type hcMachine struct {
 	Target    string `json:"target"`
 	State     string `json:"state"`
 	Temporary bool   `json:"temporary"`
+	Why       string `json:"why"`
 }
 
 func hcMachines() (map[string]hcMachine, error) {
@@ -620,6 +626,58 @@ func lookup(s *state.State, ref string) *state.Attached {
 	return nil
 }
 
+type attachedRow struct {
+	Machine   string `json:"machine"`
+	Profile   string `json:"profile"`
+	SessionID string `json:"session_id"`
+	Session   string `json:"session"`
+	State     string `json:"state"` // hc's machine state, or "removed" when hc no longer has it
+	Why       string `json:"why,omitempty"`
+}
+
+func attachedRows(attached []*state.Attached, machines map[string]hcMachine) []attachedRow {
+	rows := []attachedRow{}
+	for _, a := range attached {
+		r := attachedRow{Machine: a.Machine, Profile: a.Profile, SessionID: a.SessionID, Session: a.SessionName, State: "removed"}
+		if m, ok := machines[a.Machine]; ok {
+			// hc's reason starts with the whole ssh command; keep what follows it.
+			r.State, r.Why = m.State, strings.TrimPrefix(m.Why, "cannot reach "+m.Target+": ")
+		}
+		rows = append(rows, r)
+	}
+	return rows
+}
+
+// cmdAttached asks only the local hc, so it answers at once when a session or manager is gone.
+func cmdAttached(args []string) error {
+	fs := flag.NewFlagSet("attached", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "JSON output")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	err := func() error {
+		s, err := state.Open()
+		if err != nil {
+			return err
+		}
+		attached := s.Sorted()
+		s.Close()
+		machines, err := hcMachines()
+		if err != nil {
+			return err
+		}
+		rows := attachedRows(attached, machines)
+		if *asJSON {
+			return printJSON(map[string]any{"machines": rows})
+		}
+		for _, r := range rows {
+			fmt.Printf("%-36s %-12s %s\n", r.Machine, r.State, r.Why)
+		}
+		return nil
+	}()
+	return wrapJSON(*asJSON, err)
+}
+
 func cmdDetach(args []string) error {
 	fs := flag.NewFlagSet("detach", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "JSON output")
@@ -671,10 +729,13 @@ func cmdGC(args []string) error {
 		if err != nil {
 			return err
 		}
-		defer s.Close()
+		attached := s.Sorted()
+		// Not locked while asking: a manager that does not answer must not hold up a detach.
+		s.Close()
 		clients := map[string]*bai.Client{} // nil: the profile's manager cannot be asked
+		var ended []*state.Attached
 		var detached, skipped []string
-		for _, a := range s.Sorted() {
+		for _, a := range attached {
 			c, seen := clients[a.Profile]
 			if !seen {
 				if p, err := st.Get(a.Profile); err == nil {
@@ -693,6 +754,17 @@ func cmdGC(args []string) error {
 				continue
 			}
 			if !bai.Ended(status) { // RUNNING, RESTARTING, PREEMPTED and the like may come back
+				continue
+			}
+			ended = append(ended, a)
+		}
+		if s, err = state.Open(); err != nil {
+			return err
+		}
+		defer s.Close()
+		for _, old := range ended {
+			a := s.Machines[old.Machine]
+			if a == nil || a.SessionID != old.SessionID { // detached or reused meanwhile
 				continue
 			}
 			if err := detach(s, a); err != nil {

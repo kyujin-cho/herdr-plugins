@@ -1,6 +1,8 @@
 // Backend.AI sessions: the running compute sessions of each bai-herdr profile. Open registers one
 // as a Herdr machine (`bai-herdr attach`: ssh over the manager's tcpproxy stream) and opens a space
-// on it, or shows the space it already has. Opened as a dialog (`mod.open bai-sessions`, palette).
+// on it, or shows the space it already has. Attached machines that stopped answering are listed on
+// top with Force close, which removes the machine and its spaces without contacting it.
+// Opened as a dialog (`mod.open bai-sessions`, palette).
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
@@ -36,6 +38,8 @@ export default class BaiSessions extends View {
   init(_props, cx) {
     this.profiles = null; // [{name, endpoint, current, error, sessions}]
     this.error = null;
+    this.dead = []; // attached machines hc is not connected to: [{machine, session, session_id, profile, state, why}]
+    this.closing = {}; // machine -> "closing" | error text
     this.state = {}; // session id -> "opening" | "detaching" | error text
     this.note = null;
     this.loading = false;
@@ -52,6 +56,8 @@ export default class BaiSessions extends View {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
+        // Before anything that waits on a manager, so a dead one doesn't delay Force close.
+        await this.findDead(cx);
         if (first) {
           const g = await baiJSON(["gc"], 60000).catch(() => null);
           if (g?.detached?.length) this.note = `Removed ended: ${g.detached.join(", ")}`;
@@ -59,6 +65,7 @@ export default class BaiSessions extends View {
         const r = await baiJSON(["ls"], 60000);
         this.profiles = r.profiles ?? [];
         this.error = null;
+        await this.findDead(cx);
       } catch (e) {
         this.error = e.message;
         this.profiles = this.profiles ?? [];
@@ -66,6 +73,32 @@ export default class BaiSessions extends View {
         this.loading = false;
         cx.notify();
       }
+    });
+  }
+
+  async findDead(cx) {
+    const r = await baiJSON(["attached"], 15000).catch(() => null);
+    if (!r) return;
+    this.dead = r.machines.filter((m) => m.state === "unreachable" || m.state === "connecting");
+    cx.notify();
+  }
+
+  // Local only: hc forgets the machine and its spaces leave the window, whatever the session does.
+  forceClose(m, cx) {
+    if (this.closing[m.machine] === "closing") return;
+    this.closing[m.machine] = "closing";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        await baiJSON(["detach", m.machine], 60000);
+        delete this.closing[m.machine];
+        this.dead = this.dead.filter((d) => d.machine !== m.machine);
+        for (const p of this.profiles ?? []) for (const s of p.sessions) if (s.machine === m.machine) delete s.machine;
+        this.note = `Closed ${m.machine}`;
+      } catch (e) {
+        this.closing[m.machine] = e.message;
+      }
+      cx.notify();
     });
   }
 
@@ -177,6 +210,30 @@ export default class BaiSessions extends View {
         .child(TextView.html(`bs-err-${s.id}`, `<span>${esc(st)}</span>`).selectable(true))));
   }
 
+  deadRow(t, m) {
+    const st = this.closing[m.machine];
+    const names = spaces().filter((s) => s.machine === m.machine).map((s) => s.name).join(", ");
+    return v_flex().flex_none()
+      .child(h_flex().px(10).py(5).gap(10).items_center()
+        .child(svg(I("monitor")).size(15).flex_none().text_color(t.blocked))
+        .child(v_flex().flex_1().min_w(0)
+          .child(div().text_size(13).text_color(t.foreground).truncate().child(names || m.session))
+          .child(div().text_size(11.5).text_color(t.dim).truncate().child(`${m.machine} · ${m.why || m.state}`)))
+        .child(st === "closing"
+          ? div().text_size(12).text_color(t.muted).child("Closing")
+          : this.button(t, `bs-force-${m.machine}`, "Force close", (cx) => this.forceClose(m, cx))))
+      .when(Boolean(st) && st !== "closing", (el) => el.child(div().px(35).pb(6).text_size(12).text_color(t.blocked)
+        .child(TextView.html(`bs-force-err-${m.machine}`, `<span>${esc(st)}</span>`).selectable(true))));
+  }
+
+  deadSection(t) {
+    return v_flex().flex_none()
+      .child(div().pt(12).pb(2).px(2).text_size(11.5).font_medium().text_color(t.blocked).child("Not responding"))
+      .child(div().px(2).pb(4).text_size(11.5).text_color(t.dim)
+        .child("Force close removes the workspace from Herdr only. A session that is still running keeps running."))
+      .children(this.dead.map((m) => this.deadRow(t, m)));
+  }
+
   section(t, p) {
     return v_flex().flex_none()
       .child(h_flex().pt(12).pb(4).px(2).gap(6).items_center()
@@ -211,6 +268,7 @@ export default class BaiSessions extends View {
         .child("Open a running session as a machine: its terminals and agents run inside the container and keep running while your laptop sleeps."))
       .when(Boolean(this.error), (el) => el.child(div().pt(10).text_size(12).text_color(t.blocked)
         .child(TextView.html("bs-error", `<span>${esc(this.error)}</span>`).selectable(true))))
+      .when(this.dead.length > 0, (el) => el.child(v_flex().id("bs-dead").flex_none().max_h(200).overflow_y_scroll().child(this.deadSection(t))))
       .when(ps === null, (el) => el.child(div().px(10).py(10).text_size(12.5).text_color(t.dim).child("Asking the managers…")))
       .when(ps !== null && ps.length === 0 && !this.error, (el) => el.child(this.empty(t)))
       .when(ps !== null && ps.length > 0, (el) => el.child(v_flex().id("bs-list").max_h(420).min_h(0).flex_shrink(1).overflow_y_scroll()
